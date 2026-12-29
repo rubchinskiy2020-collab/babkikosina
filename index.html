@@ -126,10 +126,10 @@ function overview(){
 function months(){return [...new Set([nowMonth(),...db.transactions.map(t=>t.date.slice(0,7)),...db.piggyLogs.map(l=>l.date.slice(0,7))])].sort().reverse().concat('')}
 function picker(){$('action').innerHTML='<select aria-label="Период" style="margin:0;width:auto;font-size:14px" onchange="period=this.value;limit=40;render()">'+months().map(m=>'<option value="'+m+'" '+(m===period?'selected':'')+'>'+(m?monthName(m):'За всё время')+'</option>').join('')+'</select>'}
 function historyView(){
- picker();$('view').innerHTML='<input aria-label="Поиск" type="search" placeholder="Категория, сумма или заметка" value="'+esc(query)+'" oninput="query=this.value;limit=40;results()"><select aria-label="Тип операции" onchange="filter=this.value;limit=40;results()">'+['','income','expense','transfer'].map((k,i)=>'<option value="'+k+'" '+(filter===k?'selected':'')+'>'+['Все операции','Доходы','Расходы','Переводы'][i]+'</option>').join('')+'</select><div id="results"></div>';results()
+ picker();$('view').innerHTML='<input aria-label="Поиск" type="search" placeholder="Категория, сумма или заметка" value="'+esc(query)+'" oninput="query=this.value;limit=40;results()"><select aria-label="Тип операции" onchange="filter=this.value;limit=40;results()">'+['','income','expense'].map((k,i)=>'<option value="'+k+'" '+(filter===k?'selected':'')+'>'+['Все операции','Доходы','Расходы'][i]+'</option>').join('')+'</select><div id="results"></div>';results()
 }
 function results(){
- const list=ordered(db.transactions.filter(t=>inPeriod(t,period)&&(!filter||filter===(linked(t)||t.type==='savings'?'transfer':t.type))&&[t.category,t.note,t.amount,String(t.amount).replace('.',',')].join(' ').toLowerCase().includes(query.trim().toLowerCase())));
+ const list=ordered(db.transactions.filter(t=>inPeriod(t,period)&&(!filter||(!linked(t)&&filter===t.type))&&[t.category,t.note,t.amount,String(t.amount).replace('.',',')].join(' ').toLowerCase().includes(query.trim().toLowerCase())));
  $('results').innerHTML=list.length?row('<small>Изменение баланса</small>',money(sum(list,delta)))+list.slice(0,limit).map(txRow).join('')+(list.length>limit?btn('Показать ещё','limit+=40;results()'):''):'<p class="blank">Нет подходящих операций</p>'
 }
 function previous(m){let d=new Date(m+'-01T12:00:00');d.setMonth(d.getMonth()-1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
@@ -142,7 +142,7 @@ function stats(){
  picker();const a=totals(period),prev=period&&previous(period),b=prev&&totals(prev),cats=breakdown(a.list);
  const chart=(name,n,max)=>row(esc(name),'<b>'+money(n)+'</b>')+track(n,max||1);
  $('view').innerHTML='<small>Доходы за вычетом расходов</small><div class="big">'+money(a.income-a.expense)+'</div>'+
- row('Доходы',money(a.income))+row('Расходы',money(a.expense))+row('Переводы между счетами',money(a.change-a.income+a.expense))+row('Изменение баланса',money(a.change))+
+ row('Доходы',money(a.income))+row('Расходы',money(a.expense))+row('Изменение баланса',money(a.change))+
  (period?'<section><h2>Расходы по месяцам</h2><div class="chart">'+[prev,period].map(m=>chart(monthName(m),totals(m).expense,Math.max(a.expense,b.expense))).join('')+'</div><small>'+(b.list.length?(a.expense===b.expense?'Расходы одинаковые':(a.expense>b.expense?'Больше на ':'Меньше на ')+money(Math.abs(a.expense-b.expense))):'За предыдущий месяц нет записей')+'</small></section>':'')+
  (cats.length?'<section><h2>По категориям</h2><div class="chart">'+cats.map(([name,v])=>chart(name,v,a.expense)).join('')+'</div></section>':'')+btn('Скачать отчёт TXT','report()','wide')
 }
@@ -151,7 +151,7 @@ function download(data,name,type){
 }
 function report(){
  const a=totals(period),logs=db.piggyLogs.filter(l=>inPeriod(l,period));
- let lines=['Бабки Косина',period||'За всё время','Доходы '+money(a.income),'Расходы '+money(a.expense),'Изменение баланса '+money(a.change),'','Расходы по категориям',...breakdown(a.list).map(([k,v])=>k+' '+money(v)),'','Кошелёк без комментариев',...ordered(a.list).map(t=>[t.date,t.category,money(delta(t))].join(' | ')),'','Движения копилки (переводы уже отражены в кошельке)',...ordered(logs).map(l=>[l.date,l.type==='deposit'?'Взнос':'Снятие',money(cents(l.amount)),l.txId?'Через баланс':'Отдельно'].join(' | '))];
+ let lines=['Бабки Косина',period||'За всё время','Доходы '+money(a.income),'Расходы '+money(a.expense),'Изменение баланса '+money(a.change),'','Расходы по категориям',...breakdown(a.list).map(([k,v])=>k+' '+money(v)),'','Кошелёк без комментариев',...ordered(a.list).map(t=>[t.date,t.category,money(delta(t))].join(' | ')),'','Копилка (операции через баланс уже учтены в кошельке)',...ordered(logs).map(l=>[l.date,l.type==='deposit'?'Взнос':'Снятие',money(cents(l.amount)),l.txId?'Через баланс':'Отдельно'].join(' | '))];
  download(lines.join('\n'),'kosin-'+(period||'all')+'.txt','text/plain;charset=utf-8')
 }
 function closeSheet(){$('sheet').close()}
@@ -176,7 +176,7 @@ function budget(n){const x=structuredClone(db);x.settings.monthlyBudget=n;commit
 function transaction(i){
  const t=db.transactions[i],l=linked(t);
  if(l)return logActions(db.piggyLogs.indexOf(l));
- if(t.type==='savings')return modal('Перевод без связанной записи','<p>Изменится только баланс кошелька.</p>','Удалить запись',()=>remove(i,-1));
+ if(t.type==='savings')return modal('В копилку','<p>Изменится только баланс кошелька.</p>','Удалить запись',()=>remove(i,-1));
  editTx(i,t.type)
 }
 function editTx(i,type,repeat=false){
@@ -236,7 +236,7 @@ function transfer(i,dep){
 }
 function logActions(j){
  const l=db.piggyLogs[j];
- modal((l.type==='deposit'?'Взнос ':'Снятие ')+money(cents(l.amount)),'<p>'+dateName(l.date)+'</p><p>'+esc(l.note)+'</p><p class="blank">'+(l.txId?'Удаление отменит перевод и в кошельке, и в копилке.':'Изменится только копилка.')+'</p>','Удалить операцию',()=>remove(-1,j))
+ modal((l.type==='deposit'?'Взнос ':'Снятие ')+money(cents(l.amount)),'<p>'+dateName(l.date)+'</p><p>'+esc(l.note)+'</p><p class="blank">'+(l.txId?'Запись удалится из кошелька и копилки. Обе суммы пересчитаются.':'Изменится только копилка.')+'</p>','Удалить операцию',()=>remove(-1,j))
 }
 function settings(){
  $('view').innerHTML=btn(db.settings.theme==='dark'?'Включить светлую тему':'Включить тёмную тему','run(toggleTheme)','wide')+
