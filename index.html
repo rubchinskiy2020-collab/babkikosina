@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Контроль личных финансов</title>
+    <title>Бабки Косина</title><meta name="apple-mobile-web-app-capable" content="yes">
     <style>
         /* =========================================================
            ДИЗАЙН-ТОКЕНЫ И ТЕМЫ (ТЁМНАЯ ПО УМОЛЧАНИЮ + СВЕТЛАЯ)
@@ -1177,7 +1177,28 @@
                 grid-template-columns: 1fr;
             }
         }
-    </style>
+    html[data-theme=dark]{--bg-body:#0d1218;--bg-surface:#171e27;--bg-surface-2:#202a35;--accent:#89daca;--accent-soft:#233e3d;--income:#80daba;--expense:#ffa395;--text-secondary:#b2bdca;--text-muted:#95a3b6}
+html[data-theme=light]{--accent:#10695e;--accent-soft:#dbf1eb;--bg-body:#f0f3f5;--text-muted:#586779}
+body{font-variant-numeric:tabular-nums}
+.brand-icon,.piggy-banner,.fab,.btn-primary{background:#17695f;box-shadow:none;color:white}
+.brand-title{font-size:clamp(16px,5vw,21px);letter-spacing:-.6px}
+.card,.goal-card,.filter-card,.piggy-banner{border-radius:18px;box-shadow:none}
+#panel-overview>.card:first-child,.piggy-banner{background:linear-gradient(115deg,#183e40,#132630 82%);color:white;border:1px solid #335459;padding:19px}
+#panel-overview>.card:first-child :is(.card-label,.stat-tile-label,.budget-top),.piggy-banner .card-label{color:#c1d9d7}
+#panel-overview>.card:first-child .link-btn{color:#a6f1dc}
+.balance-value#availableBalanceText{color:white;letter-spacing:-1.6px;overflow-wrap:anywhere;font-size:clamp(27px,8.8vw,42px)}
+.stats-row{gap:10px}.stat-tile{background:transparent;padding:0;border:0;min-width:0}.stat-tile-val{overflow-wrap:anywhere;font-size:clamp(15px,4.4vw,20px)}
+#totalIncomeText{color:#92e6c6}#totalExpenseText{color:#ffb6a7}
+.fast{display:flex;gap:10px;margin:18px 0 4px}.fast button{flex:1;background:#a2e8d1;color:#102f2d;border:0;border-radius:11px;font:600 16px -apple-system,system-ui;min-height:46px}.fast button+button{background:#ffffff17;color:white;border:1px solid #ffffff3d}
+#panel-overview .budget-box{border-color:#ffffff26;background:transparent}
+#rangePick{width:100%;margin-bottom:10px;padding:0 12px;border-radius:11px;background:var(--bg-surface);border:1px solid var(--border-color);color:var(--text-primary);height:44px;font:500 16px system-ui}
+#reportBtn{min-height:44px;width:100%;background:var(--accent-soft);color:var(--accent);border:0;border-radius:10px;font:600 15px system-ui;margin-top:12px}
+.bottom-nav{max-width:540px;margin:auto}.fab{right:max(18px,calc(50% - 250px))}
+body:has(#panel-overview.active) .fab{display:none}
+.empty-msg{padding:18px 4px;color:var(--text-secondary)}
+.input-control{font-size:16px}.nav-btn{min-height:50px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
     <div class="app-shell">
@@ -1185,7 +1206,7 @@
         <header class="top-bar">
             <div class="brand">
                 <div class="brand-icon">₽</div>
-                <span class="brand-title">Финансы</span>
+                <span class="brand-title">Бабки Косина</span>
             </div>
             <div class="top-actions">
                 <button type="button" class="icon-btn" id="openBudgetBtn" aria-label="Лимит бюджета" title="Лимит бюджета">
@@ -1219,7 +1240,8 @@
                     </div>
                 </div>
 
-                <div class="budget-box">
+                <div class="fast"><button id="quickIn">+ Доход</button><button id="quickOut">− Расход</button></div>
+<div class="budget-box">
                     <div class="budget-top">
                         <span id="budgetStatusText">Лимит бюджета не задан</span>
                         <button type="button" class="link-btn" id="editBudgetLinkBtn">Изменить</button>
@@ -1234,7 +1256,7 @@
                 <div class="card-head">
                     <span class="card-label">Структура расходов</span>
                 </div>
-                <div id="chartContainer"></div>
+                <select id="rangePick" aria-label="Период статистики"></select><div id="chartContainer"></div><button id="reportBtn">Скачать отчёт · TXT</button>
             </section>
 
             <section class="card">
@@ -1850,7 +1872,7 @@
                 if (!container) return;
 
                 if (!Array.isArray(expensesList) || expensesList.length === 0) {
-                    container.innerHTML = `<div class="empty-msg">Расходов пока нет — добавьте первую трату кнопкой «+»</div>`;
+                    container.innerHTML = `<div class="empty-msg">За этот период расходов нет</div>`;
                     return;
                 }
 
@@ -1942,7 +1964,11 @@
                     barEl.style.width = '0%';
                 }
 
-                const expensesOnly = state.transactions.filter(t => t.type === 'expense');
+                const picker=document.getElementById('rangePick'), old=picker.value;
+const months=[...new Set([getCurrentMonthPrefix(),...state.transactions.map(t=>t.date.slice(0,7)),...state.piggyLogs.map(t=>t.date.slice(0,7))])].sort().reverse();
+picker.replaceChildren(new Option('За всё время',''),...months.map(m=>new Option(new Date(m+'-01T12:00:00').toLocaleDateString('ru-RU',{month:'long',year:'numeric'}),m)));
+picker.value=months.includes(old)?old:'';
+const expensesOnly = state.transactions.filter(t => t.type === 'expense' && t.date.startsWith(picker.value));
                 renderChart(expensesOnly);
 
                 const sorted = state.transactions
@@ -2582,7 +2608,22 @@
                 });
             });
 
-            // Старт приложения
+            const byId=id=>document.getElementById(id);
+byId('quickOut').onclick=()=>byId('fabBtn').click();
+byId('quickIn').onclick=()=>{byId('fabBtn').click();setTxMode('income')};
+byId('rangePick').onchange=renderOverview;
+byId('reportBtn').onclick=()=>{
+ const p=byId('rangePick').value, filter=t=>t.date.startsWith(p);
+ const tx=state.transactions.filter(filter).sort((a,b)=>a.date.localeCompare(b.date));
+ const logs=state.piggyLogs.filter(filter);
+ const sum=(arr,key)=>arr.filter(t=>t.type===key).reduce((a,t)=>a+Math.round(t.amount*100),0);
+ const rub=n=>(n/100).toFixed(2)+' ₽', inc=sum(tx,'income'),out=sum(tx,'expense'),saved=sum(tx,'savings');
+ const cats=new Map();
+ for(const t of tx)if(t.type==='expense')cats.set(t.category,(cats.get(t.category)||0)+Math.round(t.amount*100));
+ const lines=['Бабки Косина • '+(p||'За всё время'),'Поступления с учётом возвратов из копилки: '+rub(inc),'Расходы: '+rub(out),'С баланса в копилку: '+rub(saved),'Изменение баланса: '+rub(inc-out-saved),'','Расходы по категориям',...[...cats].sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' — '+rub(v)),'','Копилка (отдельный учёт, не суммировать с оборотами кошелька)','Внесено: '+rub(sum(logs,'deposit')),'Снято: '+rub(logs.filter(l=>l.type!=='deposit').reduce((n,l)=>n+Math.round(l.amount*100),0)),'','Операции кошелька без комментариев',...tx.map(t=>[t.date,({income:'Поступление',expense:'Расход',savings:'Перевод'})[t.type],t.category,rub(Math.round(t.amount*100))].join(' | '))];
+ const a=document.createElement('a');a.download='kosin-'+(p||'all')+'.txt';a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}));document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+};
+// Старт приложения
             loadState();
             document.getElementById('txDateInput').value = getTodayISO();
             document.getElementById('piggyDateInput').value = getTodayISO();
