@@ -40,7 +40,30 @@ const cents=x=>Math.round(Number(x)*100), money=x=>(x/100).toLocaleString('ru-RU
 function today(){const d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
 const nowMonth=()=>today().slice(0,7),monthName=m=>new Date(m+'-01T12:00:00').toLocaleDateString('ru-RU',{month:'long',year:'numeric'}).replace(' г.',''),dateName=d=>d.split('-').reverse().join('.');
 const sum=(list,fn)=>list.reduce((v,t)=>v+fn(t),0),validDate=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&new Date(d).toISOString().startsWith(d);
-const fresh=()=>({transactions:[],piggyLogs:[],goals:[],categories:['Еда','Транспорт','Жильё','Здоровье','Покупки','Зарплата','Разное'].map(name=>({name})),settings:{theme:'dark',monthlyBudget:0}});
+const defaults={income:['Зарплата','Подработка','Подарки','Проценты','Прочие доходы'],expense:['Еда','Транспорт','Жильё','Здоровье','Покупки','Разное']};
+const groupNames={income:'Доходы',expense:'Расходы'};
+function separate(x,links){
+ if(x.categories.every(c=>c.type==='income'||c.type==='expense')){
+  check(Object.keys(defaults).every(type=>x.categories.some(c=>c.type===type)));return
+ }
+ const groups=[],used=new Map();
+ for(const t of x.transactions){
+  if(links.has(t.id)||t.type==='savings')continue;
+  if(!used.has(t.category))used.set(t.category,new Set());
+  used.get(t.category).add(t.type)
+ }
+ for(const c of x.categories){
+  const kinds=used.get(c.name)||new Set();
+  if(defaults.expense.includes(c.name))kinds.add('expense');
+  if(defaults.income.includes(c.name))kinds.add('income');
+  if(!kinds.size)kinds.add(/зарплат|аванс|преми|доход|подработ|кэшбэк|дивиденд|стипенди|пенси/i.test(c.name)?'income':'expense');
+  for(const type of kinds)groups.push({...c,type})
+ }
+ for(const name of defaults.income)if(!groups.some(c=>c.type==='income'&&c.name===name))groups.push({name,type:'income'});
+ if(!groups.some(c=>c.type==='expense'))groups.push({name:'Разное',type:'expense'});
+ x.categories=groups
+}
+const fresh=()=>({transactions:[],piggyLogs:[],goals:[],categories:Object.entries(defaults).flatMap(([type,names])=>names.map(name=>({name,type}))),settings:{theme:'dark',monthlyBudget:0}});
 function check(ok,msg='Неверный формат данных'){if(!ok)throw Error(msg)}
 function decode(raw){
  const x=JSON.parse(raw);
@@ -62,6 +85,7 @@ function decode(raw){
   }
   if(l.txId!==null){check(!links.has(l.txId)&&x.transactions.some(t=>t.id===l.txId&&matches(t)));links.add(l.txId)}
  }
+ separate(x,links);
  return x
 }
 let db,raw,locked=false;
@@ -133,25 +157,25 @@ function results(){
  $('results').innerHTML=list.length?row('<small>Изменение баланса</small>',money(sum(list,delta)))+list.slice(0,limit).map(txRow).join('')+(list.length>limit?btn('Показать ещё','limit+=40;results()'):''):'<p class="blank">Нет подходящих операций</p>'
 }
 function previous(m){let d=new Date(m+'-01T12:00:00');d.setMonth(d.getMonth()-1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
-function breakdown(list){
+function breakdown(list,type='expense'){
  const map=new Map();
- for(const t of list)if(t.type==='expense')map.set(t.category,(map.get(t.category)||0)+cents(t.amount));
+ for(const t of list)if(t.type===type&&!linked(t))map.set(t.category,(map.get(t.category)||0)+cents(t.amount));
  return [...map].sort((a,b)=>b[1]-a[1])
 }
 function stats(){
- picker();const a=totals(period),prev=period&&previous(period),b=prev&&totals(prev),cats=breakdown(a.list);
+ picker();const a=totals(period),prev=period&&previous(period),b=prev&&totals(prev);
  const chart=(name,n,max)=>row(esc(name),'<b>'+money(n)+'</b>')+track(n,max||1);
  $('view').innerHTML='<small>Доходы за вычетом расходов</small><div class="big">'+money(a.income-a.expense)+'</div>'+
  row('Доходы',money(a.income))+row('Расходы',money(a.expense))+row('Изменение баланса',money(a.change))+
  (period?'<section><h2>Расходы по месяцам</h2><div class="chart">'+[prev,period].map(m=>chart(monthName(m),totals(m).expense,Math.max(a.expense,b.expense))).join('')+'</div><small>'+(b.list.length?(a.expense===b.expense?'Расходы одинаковые':(a.expense>b.expense?'Больше на ':'Меньше на ')+money(Math.abs(a.expense-b.expense))):'За предыдущий месяц нет записей')+'</small></section>':'')+
- (cats.length?'<section><h2>По категориям</h2><div class="chart">'+cats.map(([name,v])=>chart(name,v,a.expense)).join('')+'</div></section>':'')+btn('Скачать отчёт TXT','report()','wide')
+ Object.entries(groupNames).map(([type,title])=>{const cats=breakdown(a.list,type);return cats.length?'<section><h2>'+title+' по категориям</h2><div class="chart">'+cats.map(([name,v])=>chart(name,v,a[type])).join('')+'</div></section>':''}).join('')+btn('Скачать отчёт TXT','report()','wide')
 }
 function download(data,name,type){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
 function report(){
  const a=totals(period),logs=db.piggyLogs.filter(l=>inPeriod(l,period));
- let lines=['Бабки Косина',period||'За всё время','Доходы '+money(a.income),'Расходы '+money(a.expense),'Изменение баланса '+money(a.change),'','Расходы по категориям',...breakdown(a.list).map(([k,v])=>k+' '+money(v)),'','Кошелёк без комментариев',...ordered(a.list).map(t=>[t.date,t.category,money(delta(t))].join(' | ')),'','Копилка (операции через баланс уже учтены в кошельке)',...ordered(logs).map(l=>[l.date,l.type==='deposit'?'Взнос':'Снятие',money(cents(l.amount)),l.txId?'Через баланс':'Отдельно'].join(' | '))];
+ let lines=['Бабки Косина',period||'За всё время','Доходы '+money(a.income),'Расходы '+money(a.expense),'Изменение баланса '+money(a.change),'','Доходы по категориям',...breakdown(a.list,'income').map(([k,v])=>k+' '+money(v)),'','Расходы по категориям',...breakdown(a.list).map(([k,v])=>k+' '+money(v)),'','Кошелёк без комментариев',...ordered(a.list).map(t=>[t.date,t.category,money(delta(t))].join(' | ')),'','Копилка (операции через баланс уже учтены в кошельке)',...ordered(logs).map(l=>[l.date,l.type==='deposit'?'Взнос':'Снятие',money(cents(l.amount)),l.txId?'Через баланс':'Отдельно'].join(' | '))];
  download(lines.join('\n'),'kosin-'+(period||'all')+'.txt','text/plain;charset=utf-8')
 }
 function closeSheet(){$('sheet').close()}
@@ -180,11 +204,11 @@ function transaction(i){
  editTx(i,t.type)
 }
 function editTx(i,type,repeat=false){
- const t=db.transactions[i]||{},names=db.categories.map(c=>c.name);
+ const t=db.transactions[i]||{},names=db.categories.filter(c=>c.type===type).map(c=>c.name);
  const last=db.transactions.slice().reverse().find(a=>a.type===type&&!linked(a)&&names.includes(a.category));
- const cat=t.category||last?.category||(type==='income'&&names.includes('Зарплата')?'Зарплата':names[0]);
+ const cat= ((!repeat||names.includes(t.category))&&t.category)||last?.category||(type==='income'&&names.includes('Зарплата')?'Зарплата':names[0]);
  const editing=i>=0&&!repeat;
- modal((repeat?'Повторить ':editing?'Изменить ':'Добавить ')+(type==='income'?'доход':'расход'),amountField(t.amount)+'<label>Категория<select name="category">'+[...new Set([cat,...names])].map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></label>'+details(repeat?{...t,date:today()}:t),'Сохранить',f=>{
+ modal((repeat?'Повторить ':editing?'Изменить ':'Добавить ')+(type==='income'?'доход':'расход'),amountField(t.amount)+'<label>'+(type==='income'?'Категория дохода':'Категория расхода')+'<select name="category">'+[...new Set([cat,...names])].map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></label>'+details(repeat?{...t,date:today()}:t),'Сохранить',f=>{
  const x=structuredClone(db),record={id:editing?t.id:uid(),createdAt:editing?t.createdAt:Date.now(),type,category:f.category,note:f.note.trim(),date:f.date,amount:amount(f.amount)};
  if(editing)x.transactions[i]=record;else x.transactions.push(record);
  commit(x,editing?'Изменения сохранены':'Операция добавлена')
@@ -240,7 +264,7 @@ function logActions(j){
 }
 function settings(){
  $('view').innerHTML=btn(db.settings.theme==='dark'?'Включить светлую тему':'Включить тёмную тему','run(toggleTheme)','wide')+
- row('<h2>Категории</h2>',btn('Добавить','addCategory()'))+db.categories.map((c,i)=>row(esc(c.name),btn('Убрать','run(()=>dropCategory('+i+'))'))).join('')+
+ Object.keys(groupNames).map(type=>'<section>'+row('<h2>'+groupNames[type]+'</h2>',btn('Добавить',"addCategory('"+type+"')"))+db.categories.map((c,i)=>c.type===type?row('<span>'+esc(c.name)+'</span>',btn('Убрать','run(()=>dropCategory('+i+'))')):'').join('')+'</section>').join('')+
  '<section><h2>Резервная копия</h2><p class="blank">Данные хранятся в этом браузере. Копия содержит все операции и заметки.</p>'+btn('Скачать копию JSON','backup()','wide')+btn('Восстановить из файла',"$('file').click()",'wide')+'</section>'+
  db.goals.map((g,i)=>g.archived?row(esc(g.name),btn('Вернуть из архива','run(()=>restoreGoal('+i+'))')):'').join('')+
  '<details><summary>Сброс данных</summary>'+btn('Очистить кошелёк','resetForm()','link red')+'</details>'
@@ -248,11 +272,11 @@ function settings(){
 function restoreGoal(i){let x=structuredClone(db);delete x.goals[i].archived;commit(x,'Цель восстановлена')}
 function resetForm(){modal('Очистить все данные?',field('word','Для подтверждения напишите УДАЛИТЬ','','true'),'Очистить',f=>{check(f.word==='УДАЛИТЬ','Проверьте подтверждение');backup();commit(fresh(),'Данные очищены')})}
 function toggleTheme(){let x=structuredClone(db);x.settings.theme=x.settings.theme==='dark'?'light':'dark';commit(x,'Тема изменена',false)}
-function addCategory(){modal('Новая категория',field('name','Название','',true),'Добавить',f=>{
- const name=f.name.trim();check(name&&!db.categories.some(c=>c.name.toLowerCase()===name.toLowerCase()),'Укажите новое название');
- let x=structuredClone(db);x.categories.push({name});commit(x,'Категория добавлена')
+function addCategory(type){modal(type==='income'?'Категория дохода':'Категория расхода',field('name','Название','',true),'Добавить',f=>{
+ const name=f.name.trim();check(name&&!db.categories.some(c=>c.type===type&&c.name.toLowerCase()===name.toLowerCase()),'Укажите новое название');
+ let x=structuredClone(db);x.categories.push({name,type});commit(x,'Категория добавлена')
 })}
-function dropCategory(i){check(db.categories.length>1,'Оставьте одну категорию');const x=structuredClone(db);x.categories.splice(i,1);commit(x,'Категория убрана. История сохранена')}
+function dropCategory(i){check(db.categories.filter(c=>c.type===db.categories[i].type).length>1,'Оставьте хотя бы одну категорию в этой группе');const x=structuredClone(db);x.categories.splice(i,1);commit(x,'Категория убрана. История сохранена')}
 function backup(){download(raw??JSON.stringify(db),'kosin-'+today()+'.json','application/json')}
 $('file').onchange=async e=>{
  const file=e.target.files[0];e.target.value='';if(!file)return;
